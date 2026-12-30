@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+@theme inline {
+  /* Fonts */
+  --font-display: "Space Grotesk", "Noto Sans Ethiopic", system-ui, sans-serif;
+  --font-sans: "Inter", "Noto Sans Ethiopic", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* Hybrid Premium Brand Tokens */
+  --color-obsidian: #06080E;
+  --color-midnight: #0B0F19;
+  --color-charcoal: #121826;
+  --color-slate-deep: #1B2336;
+  --color-electric: #2563EB;
+  --color-electric-bright: #3B82F6;
+  --color-cyan-signal: #0EA5E9;
+  --color-cyan-glow: #38BDF8;
+
+  --color-gallery: #F6F7FA;
+  --color-gallery-card: #FFFFFF;
+  --color-gallery-soft: #EEF1F6;
+  --color-ink: #0B0F19;
+  --color-ink-muted: #556070;
+  --color-ink-subtle: #7B8797;
+  --color-hairline: #E4E8EF;
+  --color-hairline-dark: rgba(255, 255, 255, 0.09);
+
+  /* Radii & Shadows */
+  --shadow-card: 0 1px 2px rgba(11, 15, 25, 0.04), 0 8px 24px -12px rgba(11, 15, 25, 0.08);
+  --shadow-card-hover: 0 4px 12px rgba(11, 15, 25, 0.06), 0 24px 48px -18px rgba(11, 15, 25, 0.14);
+  --shadow-glow-blue: 0 0 80px -20px rgba(56, 189, 248, 0.35);
+}
+
+:root {
+  color-scheme: light;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-gallery);
+  color: var(--color-ink);
+  overflow-x: hidden;
+}
+
+h1, h2, h3, h4, .font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle architectural grid overlay for cinematic dark surfaces */
+.bg-architectural-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 64px 64px;
+}
+
+/* Refined thin scrollbars for drawers and horizontal galleries */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Accessible focus outline */
+:focus-visible {
+  outline: 2px solid #2563EB;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
