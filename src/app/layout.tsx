@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+// @ts-ignore Next.js handles global CSS imports at build time.
 import "./globals.css";
 import { StoreProvider } from "@/components/providers/StoreProvider";
 import { MotionProvider } from "@/components/providers/MotionProvider";
