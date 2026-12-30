@@ -198,7 +198,7 @@ export function ProductDetailClient({ slug }: { slug: string }) {
                         : "border-slate-200 opacity-75 hover:opacity-100"
                     )}
                   >
-                    <img src={img.url} alt={img.alt} className="h-full w-full object-cover" />
+                    <img src={img.url} alt={img.alt} loading="lazy" decoding="async" className="h-full w-full object-cover" />
                   </button>
                 ))}
               </div>

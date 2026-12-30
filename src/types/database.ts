@@ -66,6 +66,10 @@ export interface ProductImage {
   sort_order: number;
 }
 
+export interface ProductImageUpload extends ProductImage {
+  file?: Blob | null;
+}
+
 export interface ConditionDetails {
   cosmetic_grade?: string | null;
   functional_condition?: string | null;

@@ -412,6 +412,8 @@ export function HardwareMatchmaker() {
                           <img
                             src={img.url}
                             alt={img.alt}
+                            loading="lazy"
+                            decoding="async"
                             className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                           />
                           <span className="absolute left-2 top-2 rounded-full bg-[#06080E]/85 px-2 py-0.5 font-mono-num text-[10.5px] font-semibold text-sky-300 backdrop-blur-md">

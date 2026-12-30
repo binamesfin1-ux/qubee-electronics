@@ -46,6 +46,8 @@ export function CompareTray() {
                     <img
                       src={getPrimaryImage(p).url}
                       alt={p.name}
+                      loading="lazy"
+                      decoding="async"
                       className="h-7 w-9 rounded object-cover"
                     />
                     <span className="max-w-[96px] truncate text-xs font-medium text-slate-200 hidden sm:inline">

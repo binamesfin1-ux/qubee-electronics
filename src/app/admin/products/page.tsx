@@ -118,6 +118,8 @@ export default function AdminProductsPage() {
                         <img
                           src={img.url}
                           alt={img.alt}
+                          loading="lazy"
+                          decoding="async"
                           className="h-11 w-14 shrink-0 rounded-lg bg-slate-100 object-cover"
                         />
                         <div className="min-w-0">
@@ -203,7 +205,7 @@ export default function AdminProductsPage() {
             return (
               <div key={p.id} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                 <div className="flex items-start gap-3">
-                  <img src={img.url} alt={img.alt} className="h-16 w-20 shrink-0 rounded-xl bg-slate-100 object-cover" />
+                  <img src={img.url} alt={img.alt} loading="lazy" decoding="async" className="h-16 w-20 shrink-0 rounded-xl bg-slate-100 object-cover" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-display text-sm font-semibold text-[#0B0F19]">{p.name}</p>
                     <p className="font-mono text-[11px] text-slate-400">{p.reference_id}</p>

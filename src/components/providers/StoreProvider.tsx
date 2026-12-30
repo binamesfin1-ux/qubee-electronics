@@ -17,6 +17,7 @@ import type {
   InventoryEvent,
   Product,
   ProductImage,
+  ProductImageUpload,
   Promotion,
   StockStatus,
 } from "@/types/database";
@@ -62,7 +63,13 @@ interface StoreContextValue {
   recordProductView: (productId: string) => void;
   submitInquiry: (input: Omit<Inquiry, "id" | "status" | "staff_notes" | "created_at">) => Promise<Inquiry>;
   // Admin mutations
-  upsertProduct: (product: Omit<Product, "id" | "slug" | "created_at" | "updated_at"> & { id?: string; slug?: string }) => Promise<Product>;
+  upsertProduct: (
+    product: Omit<Product, "id" | "slug" | "created_at" | "updated_at" | "images"> & {
+      id?: string;
+      slug?: string;
+      images: ProductImageUpload[];
+    }
+  ) => Promise<Product>;
   deleteProduct: (productId: string) => Promise<void>;
   updateStockStatus: (productId: string, newStatus: StockStatus, note?: string, quantity?: number) => Promise<void>;
   upsertPromotion: (promo: Omit<Promotion, "id"> & { id?: string }) => Promise<void>;
@@ -89,6 +96,7 @@ const STORAGE_KEYS = {
 };
 
 const PRODUCT_SELECT = "*, product_images(*), brands(name), categories(slug, name)";
+const PRODUCT_IMAGES_BUCKET = "product-images";
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -103,6 +111,63 @@ function getErrorMessage(error: unknown, fallback: string): string {
 
 function toError(error: unknown, fallback: string): Error {
   return error instanceof Error ? error : new Error(getErrorMessage(error, fallback));
+}
+
+function dataUrlToBlob(dataUrl: string): Blob {
+  const match = dataUrl.match(/^data:([^;,]+)?(;base64)?,(.*)$/s);
+  if (!match) throw new Error("Invalid image data URL.");
+  const mime = match[1] || "image/webp";
+  const isBase64 = Boolean(match[2]);
+  const payload = match[3] || "";
+
+  if (!isBase64) {
+    return new Blob([decodeURIComponent(payload)], { type: mime });
+  }
+
+  const binary = atob(payload);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+function imageExtensionForMime(mime: string): string {
+  switch (mime.toLowerCase()) {
+    case "image/png":
+      return "png";
+    case "image/jpeg":
+    case "image/jpg":
+      return "jpg";
+    case "image/avif":
+      return "avif";
+    default:
+      return "webp";
+  }
+}
+
+function createStorageFileName(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function getStoragePathFromUrl(
+  url: string,
+  bucket = PRODUCT_IMAGES_BUCKET
+): string | null {
+  if (!url || url.startsWith("data:") || url.startsWith("/")) return null;
+  try {
+    const parsed = new URL(url);
+    const prefix = `/storage/v1/object/public/${bucket}/`;
+    const index = parsed.pathname.indexOf(prefix);
+    if (index === -1) return null;
+    const encodedPath = parsed.pathname.slice(index + prefix.length);
+    return encodedPath ? decodeURIComponent(encodedPath) : null;
+  } catch {
+    return null;
+  }
 }
 
 function mapLiveProduct(row: Record<string, unknown>): Product {
@@ -385,28 +450,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const supabase = createClient();
         try {
           if (!supabase) throw new Error("Supabase client unavailable.");
-          const { data, error } = await supabase
-            .from("inquiries")
-            .insert({
-              product_id:
-                input.product_id && UUID_RE.test(input.product_id)
-                  ? input.product_id
-                  : null,
-              product_name: input.product_name,
-              product_reference: input.product_reference,
-              product_price_etb: input.product_price_etb,
-              inquiry_type: input.inquiry_type,
-              customer_name: input.customer_name,
-              customer_phone: input.customer_phone,
-              message: input.message,
-            })
-            .select()
-            .single();
+          // Anonymous visitors can insert inquiries but cannot read them back
+          // through RLS, so never request a returned representation here.
+          const { error } = await supabase.from("inquiries").insert({
+            product_id:
+              input.product_id && UUID_RE.test(input.product_id)
+                ? input.product_id
+                : null,
+            product_name: input.product_name,
+            product_reference: input.product_reference,
+            product_price_etb: input.product_price_etb,
+            inquiry_type: input.inquiry_type,
+            customer_name: input.customer_name,
+            customer_phone: input.customer_phone,
+            message: input.message,
+          });
           if (error) throw error;
-          if (!data) throw new Error("Inquiry was not returned by Supabase.");
-          const saved = data as Inquiry;
-          setInquiries((prev) => [saved, ...prev]);
-          return saved;
+          return newInquiry;
         } catch (err) {
           const error = toError(err, "Could not save inquiry to Supabase.");
           notify(`Inquiry failed: ${error.message}`, "error");
@@ -422,9 +482,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const upsertProduct = useCallback(
     async (
-      input: Omit<Product, "id" | "slug" | "created_at" | "updated_at"> & {
+      input: Omit<Product, "id" | "slug" | "created_at" | "updated_at" | "images"> & {
         id?: string;
         slug?: string;
+        images: ProductImageUpload[];
       }
     ): Promise<Product> => {
       const now = new Date().toISOString();
@@ -515,23 +576,57 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (!productRes.data) throw new Error("Product was not returned by Supabase.");
 
           const productId = String((productRes.data as Record<string, unknown>).id);
+          const oldImages = existing?.images ?? [];
           const oldImageIds = new Set(
-            (existing?.images ?? [])
+            oldImages
               .map((img) => img.id)
               .filter((id) => UUID_RE.test(id))
           );
           const keptImageIds = new Set<string>();
+          const uploadedStoragePaths: string[] = [];
+          const warnings: string[] = [];
 
           try {
             for (let idx = 0; idx < input.images.length; idx++) {
               const img = input.images[idx];
+              let imageUrl = img.url;
+              let blobToUpload: Blob | null = img.file ?? null;
+
+              // Migrate legacy base64 images to Storage on the next save.
+              if (!blobToUpload && imageUrl.startsWith("data:")) {
+                blobToUpload = dataUrlToBlob(imageUrl);
+              }
+
+              if (blobToUpload) {
+                const extension = imageExtensionForMime(blobToUpload.type);
+                const path = `products/${productId}/${createStorageFileName()}.${extension}`;
+                const { error: uploadError } = await supabase.storage
+                  .from(PRODUCT_IMAGES_BUCKET)
+                  .upload(path, blobToUpload, {
+                    cacheControl: "31536000",
+                    contentType: blobToUpload.type || "image/webp",
+                    upsert: false,
+                  });
+                if (uploadError) throw uploadError;
+                uploadedStoragePaths.push(path);
+
+                const { data: publicUrlData } = supabase.storage
+                  .from(PRODUCT_IMAGES_BUCKET)
+                  .getPublicUrl(path);
+                if (!publicUrlData?.publicUrl) {
+                  throw new Error("Could not build public URL for uploaded image.");
+                }
+                imageUrl = publicUrlData.publicUrl;
+              }
+
               const imagePayload = {
                 product_id: productId,
-                url: img.url,
+                url: imageUrl,
                 alt: img.alt || input.name.trim(),
                 is_primary: idx === 0,
                 sort_order: idx,
               };
+
               if (UUID_RE.test(img.id) && oldImageIds.has(img.id)) {
                 const { error: imgError } = await supabase
                   .from("product_images")
@@ -547,17 +642,41 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               }
             }
 
-            const removedImageIds = Array.from(oldImageIds).filter(
-              (id) => !keptImageIds.has(id)
+            const removedImages = oldImages.filter(
+              (img) => UUID_RE.test(img.id) && !keptImageIds.has(img.id)
             );
-            if (removedImageIds.length > 0) {
+            if (removedImages.length > 0) {
               const { error: deleteImgError } = await supabase
                 .from("product_images")
                 .delete()
-                .in("id", removedImageIds);
+                .in(
+                  "id",
+                  removedImages.map((img) => img.id)
+                );
               if (deleteImgError) throw deleteImgError;
+
+              const removedStoragePaths = removedImages
+                .map((img) => getStoragePathFromUrl(img.url))
+                .filter((path): path is string => Boolean(path));
+              if (removedStoragePaths.length > 0) {
+                const { error: removeError } = await supabase.storage
+                  .from(PRODUCT_IMAGES_BUCKET)
+                  .remove(removedStoragePaths);
+                if (removeError) {
+                  warnings.push(`old image cleanup failed: ${removeError.message}`);
+                }
+              }
             }
           } catch (imageError) {
+            if (uploadedStoragePaths.length > 0) {
+              try {
+                await supabase.storage
+                  .from(PRODUCT_IMAGES_BUCKET)
+                  .remove(uploadedStoragePaths);
+              } catch {
+                // Best-effort cleanup; preserve the original upload error.
+              }
+            }
             if (!canUpdate) {
               await supabase.from("products").delete().eq("id", productId);
             }
@@ -573,7 +692,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (!finalRow) throw new Error("Saved product could not be reloaded.");
           const savedProduct = mapLiveProduct(finalRow as Record<string, unknown>);
 
-          let warning: string | null = null;
           const { data: eventRow, error: eventError } = await supabase
             .from("inventory_events")
             .insert({
@@ -590,10 +708,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             .select()
             .single();
           if (eventError) {
-            warning = `Product saved, but inventory log failed: ${eventError.message}`;
+            warnings.push(`inventory log failed: ${eventError.message}`);
           } else if (eventRow) {
             setInventoryEvents((prev) => [eventRow as InventoryEvent, ...prev]);
           }
+          const warning =
+            warnings.length > 0 ? `Product saved, but ${warnings.join("; ")}` : null;
 
           setProducts((prev) => {
             const exists = prev.some((p) => p.id === savedProduct.id);
@@ -614,8 +734,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
 
       const id = existing?.id || `prod-${Date.now()}`;
+      const demoImages: ProductImage[] = input.images.map(({ file: _file, ...image }) => image);
       const nextProduct: Product = {
         ...input,
+        images: demoImages,
         id,
         slug: existing?.slug || baseSlug,
         created_at: existing?.created_at || now,
@@ -676,10 +798,38 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           if (!UUID_RE.test(productId)) {
             throw new Error("This product is not stored in Supabase.");
           }
+
+          const storagePaths = new Set<string>();
+          if (target) {
+            for (const img of target.images) {
+              const path = getStoragePathFromUrl(img.url);
+              if (path) storagePaths.add(path);
+            }
+          }
+          const imageLookup = await supabase
+            .from("product_images")
+            .select("url")
+            .eq("product_id", productId);
+          if (!imageLookup.error && Array.isArray(imageLookup.data)) {
+            for (const row of imageLookup.data as { url?: string }[]) {
+              if (row.url) {
+                const path = getStoragePathFromUrl(row.url);
+                if (path) storagePaths.add(path);
+              }
+            }
+          }
+
           const { error } = await supabase.from("products").delete().eq("id", productId);
           if (error) throw error;
 
-          let warning: string | null = null;
+          const warnings: string[] = [];
+          if (storagePaths.size > 0) {
+            const { error: removeError } = await supabase.storage
+              .from(PRODUCT_IMAGES_BUCKET)
+              .remove(Array.from(storagePaths));
+            if (removeError) warnings.push(`image cleanup failed: ${removeError.message}`);
+          }
+
           if (target) {
             const { data: eventRow, error: eventError } = await supabase
               .from("inventory_events")
@@ -697,11 +847,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               .select()
               .single();
             if (eventError) {
-              warning = `Product deleted, but inventory log failed: ${eventError.message}`;
+              warnings.push(`inventory log failed: ${eventError.message}`);
             } else if (eventRow) {
               setInventoryEvents((prev) => [eventRow as InventoryEvent, ...prev]);
             }
           }
+          const warning =
+            warnings.length > 0 ? `Product deleted, but ${warnings.join("; ")}` : null;
 
           setProducts((prev) => prev.filter((p) => p.id !== productId));
           setWishlistIds((prev) => prev.filter((id) => id !== productId));

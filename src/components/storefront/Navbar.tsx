@@ -487,6 +487,8 @@ export function Navbar({ tone = "light" }: NavbarProps) {
                           <img
                             src={img.url}
                             alt={img.alt}
+                            loading="lazy"
+                            decoding="async"
                             className="h-14 w-16 shrink-0 rounded-lg bg-[#F1F4F8] object-cover"
                           />
                           <div className="min-w-0 flex-1">

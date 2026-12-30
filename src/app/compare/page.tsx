@@ -105,7 +105,7 @@ export default function ComparePage() {
                       <th key={p.id} className="min-w-[210px] border-l border-slate-100 p-5 align-top font-normal">
                         <div className="flex flex-col h-full">
                           <div className="relative mb-3 aspect-[4/3] overflow-hidden rounded-xl bg-[#F1F4F8]">
-                            <img src={img.url} alt={img.alt} className="h-full w-full object-cover" />
+                            <img src={img.url} alt={img.alt} loading="lazy" decoding="async" className="h-full w-full object-cover" />
                             <button
                               type="button"
                               onClick={() => toggleCompare(p.id)}

@@ -5,7 +5,7 @@ import { Upload, Trash2, AlertCircle } from "lucide-react";
 import type {
   Product,
   ProductCondition,
-  ProductImage,
+  ProductImageUpload,
   ProductType,
   StockStatus,
 } from "@/types/database";
@@ -46,7 +46,7 @@ export function ProductFormModal({
   const [description, setDescription] = useState("");
   const [warrantyInfo, setWarrantyInfo] = useState("");
   const [specs, setSpecs] = useState<Record<string, string>>({});
-  const [images, setImages] = useState<ProductImage[]>([]);
+  const [images, setImages] = useState<ProductImageUpload[]>([]);
   const [cosmeticGrade, setCosmeticGrade] = useState("");
   const [functionalCondition, setFunctionalCondition] = useState("");
   const [batteryHealth, setBatteryHealth] = useState("");
@@ -158,6 +158,7 @@ export function ProductFormModal({
             alt: name || file.name,
             is_primary: index === 0,
             sort_order: index,
+            file: result.blob,
           });
         }
         return next;
