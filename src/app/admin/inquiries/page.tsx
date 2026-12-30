@@ -58,9 +58,13 @@ export default function AdminInquiriesPage() {
                   <select
                     aria-label="Inquiry status"
                     value={inq.status}
-                    onChange={(e) =>
-                      updateInquiryStatus(inq.id, e.target.value as InquiryStatus)
-                    }
+                    onChange={async (e) => {
+                      try {
+                        await updateInquiryStatus(inq.id, e.target.value as InquiryStatus);
+                      } catch {
+                        // Error toast is surfaced by the store provider.
+                      }
+                    }}
                     className={cn(
                       "rounded-xl border px-3 py-1.5 text-xs font-semibold outline-none",
                       inq.status === "new" && "border-sky-200 bg-sky-50 text-sky-700",
@@ -74,7 +78,13 @@ export default function AdminInquiriesPage() {
                   </select>
                   <button
                     type="button"
-                    onClick={() => deleteInquiry(inq.id)}
+                    onClick={async () => {
+                      try {
+                        await deleteInquiry(inq.id);
+                      } catch {
+                        // Error toast is surfaced by the store provider.
+                      }
+                    }}
                     aria-label="Delete inquiry"
                     className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
                   >

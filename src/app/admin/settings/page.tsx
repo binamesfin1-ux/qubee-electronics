@@ -44,10 +44,14 @@ export default function AdminSettingsPage() {
       setError(parsed.error.issues[0]?.message || "Invalid settings values");
       return;
     }
-    await updateSettings({
-      ...parsed.data,
-      whatsapp_number: parsed.data.whatsapp_number.replace(/\D/g, ""),
-    });
+    try {
+      await updateSettings({
+        ...parsed.data,
+        whatsapp_number: parsed.data.whatsapp_number.replace(/\D/g, ""),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save settings.");
+    }
   };
 
   return (

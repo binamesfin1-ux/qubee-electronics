@@ -41,7 +41,11 @@ export default function AdminProductsPage() {
   }, [products, search, categoryFilter]);
 
   const toggleFeatured = async (p: Product) => {
-    await upsertProduct({ ...p, is_featured: !p.is_featured });
+    try {
+      await upsertProduct({ ...p, is_featured: !p.is_featured });
+    } catch {
+      // Error toast is surfaced by the store provider.
+    }
   };
 
   return (
@@ -268,7 +272,13 @@ export default function AdminProductsPage() {
           <button
             type="button"
             onClick={async () => {
-              if (deleting) await deleteProduct(deleting.id);
+              if (deleting) {
+                try {
+                  await deleteProduct(deleting.id);
+                } catch {
+                  return;
+                }
+              }
               setDeleting(null);
             }}
             className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700"

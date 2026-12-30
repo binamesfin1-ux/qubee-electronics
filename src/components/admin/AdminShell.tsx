@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
@@ -45,8 +45,12 @@ export function AdminShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { isLiveBackend, inquiries, notify } = useStore();
+  const { isLiveBackend, inquiries, notify, refreshAdminData } = useStore();
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    void refreshAdminData();
+  }, [refreshAdminData]);
 
   const newInquiriesCount = inquiries.filter((i) => i.status === "new").length;
 
@@ -54,6 +58,7 @@ export function AdminShell({
     if (isLiveBackend) {
       const supabase = createClient();
       if (supabase) await supabase.auth.signOut();
+      await refreshAdminData();
     } else {
       await fetch("/api/admin/logout", { method: "POST" });
     }

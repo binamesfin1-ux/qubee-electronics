@@ -230,6 +230,8 @@ export function ProductFormModal({
         popularity_score: editingProduct?.popularity_score ?? 50,
       });
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save product.");
     } finally {
       setSaving(false);
     }

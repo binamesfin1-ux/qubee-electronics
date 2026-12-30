@@ -56,12 +56,16 @@ export default function AdminInventoryPage() {
                       aria-label={`Change stock status for ${p.name}`}
                       value={p.stock_status}
                       onChange={async (e) => {
-                        await updateStockStatus(
-                          p.id,
-                          e.target.value as StockStatus,
-                          note
-                        );
-                        setNote("");
+                        try {
+                          await updateStockStatus(
+                            p.id,
+                            e.target.value as StockStatus,
+                            note
+                          );
+                          setNote("");
+                        } catch {
+                          // Error toast is surfaced by the store provider.
+                        }
                       }}
                       className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-[#0B0F19] outline-none focus:border-[#2563EB]"
                     >

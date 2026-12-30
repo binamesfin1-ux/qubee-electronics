@@ -16,6 +16,7 @@ import type {
   InquiryStatus,
   InventoryEvent,
   Product,
+  ProductImage,
   Promotion,
   StockStatus,
 } from "@/types/database";
@@ -69,6 +70,11 @@ interface StoreContextValue {
   updateInquiryStatus: (inquiryId: string, status: InquiryStatus, staffNotes?: string) => Promise<void>;
   deleteInquiry: (inquiryId: string) => Promise<void>;
   updateSettings: (next: Partial<BusinessSettings>) => Promise<void>;
+  upsertCategory: (category: Omit<Category, "id"> & { id?: string }) => Promise<Category>;
+  deleteCategory: (categoryId: string) => Promise<void>;
+  upsertBrand: (brand: Omit<Brand, "id"> & { id?: string }) => Promise<Brand>;
+  deleteBrand: (brandId: string) => Promise<void>;
+  refreshAdminData: () => Promise<void>;
   resetDemoData: () => void;
   // Feedback
   notify: (message: string, tone?: ToastItem["tone"]) => void;
@@ -81,6 +87,40 @@ const STORAGE_KEYS = {
   compare: "qubee_compare_v1",
   recent: "qubee_recent_v1",
 };
+
+const PRODUCT_SELECT = "*, product_images(*), brands(name), categories(slug, name)";
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error && typeof error === "object" && "message" in error) {
+    const message = String((error as { message?: unknown }).message || "").trim();
+    if (message) return message;
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
+
+function toError(error: unknown, fallback: string): Error {
+  return error instanceof Error ? error : new Error(getErrorMessage(error, fallback));
+}
+
+function mapLiveProduct(row: Record<string, unknown>): Product {
+  const imgs = Array.isArray(row.product_images)
+    ? [...(row.product_images as ProductImage[])].sort(
+        (a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0)
+      )
+    : [];
+  const br = row.brands as { name?: string } | null;
+  const cat = row.categories as { slug?: string; name?: string } | null;
+  return {
+    ...(row as unknown as Product),
+    brand_name: br?.name || "Brand",
+    category_slug: cat?.slug || "business-laptops",
+    category_name: cat?.name || "Laptops",
+    images: imgs,
+  };
+}
 
 interface PersistedDemoState {
   products: Product[];
@@ -122,6 +162,46 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [dismissToast]
   );
 
+  const refreshAdminData = useCallback(async () => {
+    if (!isLiveBackend) return;
+    const supabase = createClient();
+    if (!supabase) return;
+
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError || !user) {
+        setInquiries([]);
+        setInventoryEvents([]);
+        return;
+      }
+
+      const [inqRes, invRes] = await Promise.all([
+        supabase.from("inquiries").select("*").order("created_at", { ascending: false }),
+        supabase.from("inventory_events").select("*").order("created_at", { ascending: false }),
+      ]);
+
+      if (inqRes.error) {
+        console.error("Supabase inquiries load error:", inqRes.error.message);
+        setInquiries([]);
+      } else if (Array.isArray(inqRes.data)) {
+        setInquiries(inqRes.data as Inquiry[]);
+      }
+
+      if (invRes.error) {
+        console.error("Supabase inventory events load error:", invRes.error.message);
+        setInventoryEvents([]);
+      } else if (Array.isArray(invRes.data)) {
+        setInventoryEvents(invRes.data as InventoryEvent[]);
+      }
+    } catch (err) {
+      console.error("Supabase admin hydration error:", err);
+    }
+  }, [isLiveBackend]);
+
   // Hydrate client state (either from localStorage demo state or live Supabase)
   useEffect(() => {
     let active = true;
@@ -147,39 +227,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               supabase.from("brands").select("*").order("sort_order"),
               supabase
                 .from("products")
-                .select("*, product_images(*), brands(name), categories(slug, name)")
+                .select(PRODUCT_SELECT)
                 .order("created_at", { ascending: false }),
               supabase.from("promotions").select("*").order("sort_order"),
               supabase.from("business_settings").select("*").eq("id", "default").maybeSingle(),
             ]);
 
-            if (active && catRes.data && catRes.data.length > 0) {
-              setCategories(catRes.data as Category[]);
+            const readError =
+              catRes.error || brRes.error || prodRes.error || promoRes.error || setRes.error;
+            if (readError) console.error("Supabase hydration error:", readError.message);
+
+            if (!active) return;
+            if (catRes.data) setCategories(catRes.data as Category[]);
+            if (brRes.data) setBrands(brRes.data as Brand[]);
+            if (prodRes.data) {
+              setProducts(
+                prodRes.data.map((row: Record<string, unknown>) => mapLiveProduct(row))
+              );
             }
-            if (active && brRes.data && brRes.data.length > 0) {
-              setBrands(brRes.data as Brand[]);
-            }
-            if (active && prodRes.data && prodRes.data.length > 0) {
-              const mapped: Product[] = prodRes.data.map((row: Record<string, unknown>) => {
-                const imgs = Array.isArray(row.product_images) ? row.product_images : [];
-                const br = row.brands as { name?: string } | null;
-                const cat = row.categories as { slug?: string; name?: string } | null;
-                return {
-                  ...(row as unknown as Product),
-                  brand_name: br?.name || "Brand",
-                  category_slug: cat?.slug || "business-laptops",
-                  category_name: cat?.name || "Laptops",
-                  images: imgs as Product["images"],
-                };
-              });
-              setProducts(mapped);
-            }
-            if (active && promoRes.data) {
-              setPromotions(promoRes.data as Promotion[]);
-            }
-            if (active && setRes.data) {
-              setSettings(setRes.data as BusinessSettings);
-            }
+            if (promoRes.data) setPromotions(promoRes.data as Promotion[]);
+            if (setRes.data) setSettings(setRes.data as BusinessSettings);
+            await refreshAdminData();
           }
         } catch (err) {
           console.error("Supabase hydration error:", err);
@@ -213,7 +281,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [isLiveBackend]);
+  }, [isLiveBackend, refreshAdminData]);
 
   // Persist demo state whenever changed
   useEffect(() => {
@@ -315,11 +383,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       if (isLiveBackend) {
         const supabase = createClient();
-        if (supabase) {
-          const { data } = await supabase
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          const { data, error } = await supabase
             .from("inquiries")
             .insert({
-              product_id: input.product_id,
+              product_id:
+                input.product_id && UUID_RE.test(input.product_id)
+                  ? input.product_id
+                  : null,
               product_name: input.product_name,
               product_reference: input.product_reference,
               product_price_etb: input.product_price_etb,
@@ -330,18 +402,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             })
             .select()
             .single();
-          if (data) {
-            const saved = data as Inquiry;
-            setInquiries((prev) => [saved, ...prev]);
-            return saved;
-          }
+          if (error) throw error;
+          if (!data) throw new Error("Inquiry was not returned by Supabase.");
+          const saved = data as Inquiry;
+          setInquiries((prev) => [saved, ...prev]);
+          return saved;
+        } catch (err) {
+          const error = toError(err, "Could not save inquiry to Supabase.");
+          notify(`Inquiry failed: ${error.message}`, "error");
+          throw error;
         }
       }
 
       setInquiries((prev) => [newInquiry, ...prev]);
       return newInquiry;
     },
-    [isLiveBackend]
+    [isLiveBackend, notify]
   );
 
   const upsertProduct = useCallback(
@@ -353,9 +429,191 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     ): Promise<Product> => {
       const now = new Date().toISOString();
       const existing = input.id ? products.find((p) => p.id === input.id) : undefined;
-      const id = existing?.id || `prod-${Date.now()}`;
       const baseSlug = input.slug || slugify(`${input.name}-${input.reference_id}`);
 
+      if (isLiveBackend) {
+        const supabase = createClient();
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          const canUpdate = Boolean(input.id);
+          if (canUpdate && !UUID_RE.test(input.id!)) {
+            throw new Error("This product is not stored in Supabase and cannot be updated.");
+          }
+
+          let category = categories.find(
+            (c) => c.slug === input.category_slug || c.id === input.category_id
+          );
+          if (!category) {
+            const { data: catRow, error: catError } = await supabase
+              .from("categories")
+              .select("*")
+              .eq("slug", input.category_slug)
+              .single();
+            if (catError) throw catError;
+            if (!catRow) throw new Error("Selected category was not found in Supabase.");
+            category = catRow as Category;
+            setCategories((prev) =>
+              prev.some((c) => c.id === category!.id) ? prev : [...prev, category!]
+            );
+          }
+
+          const brandName = input.brand_name.trim();
+          const brandLower = brandName.toLowerCase();
+          let resolvedBrand = brands.find((b) => b.name.toLowerCase() === brandLower);
+          if (!resolvedBrand) {
+            const slug = slugify(brandName) || `brand-${Date.now()}`;
+            const { data: brandRow, error: brandError } = await supabase
+              .from("brands")
+              .upsert(
+                { slug, name: brandName, sort_order: brands.length + 1 },
+                { onConflict: "slug" }
+              )
+              .select("*")
+              .single();
+            if (brandError) throw brandError;
+            if (!brandRow) throw new Error("Could not resolve product brand.");
+            resolvedBrand = brandRow as Brand;
+            setBrands((prev) =>
+              prev.some((b) => b.id === resolvedBrand!.id) ? prev : [...prev, resolvedBrand!]
+            );
+          }
+
+          const payload = {
+            reference_id: input.reference_id.trim(),
+            slug: existing?.slug || baseSlug,
+            name: input.name.trim(),
+            brand_id: resolvedBrand.id,
+            category_id: category.id,
+            product_type: category.product_type,
+            model: input.model.trim(),
+            condition: input.condition,
+            condition_details: input.condition_details,
+            price_etb: input.price_etb,
+            original_price_etb: input.original_price_etb,
+            is_negotiable: input.is_negotiable,
+            stock_status: input.stock_status,
+            quantity: input.quantity,
+            short_description: input.short_description,
+            description: input.description,
+            warranty_info: input.warranty_info,
+            specs: input.specs,
+            is_featured: input.is_featured,
+            is_published: input.is_published,
+            is_demo: input.is_demo,
+            popularity_score: input.popularity_score,
+          };
+
+          const productRes = canUpdate
+            ? await supabase
+                .from("products")
+                .update(payload)
+                .eq("id", input.id!)
+                .select(PRODUCT_SELECT)
+                .single()
+            : await supabase.from("products").insert(payload).select(PRODUCT_SELECT).single();
+          if (productRes.error) throw productRes.error;
+          if (!productRes.data) throw new Error("Product was not returned by Supabase.");
+
+          const productId = String((productRes.data as Record<string, unknown>).id);
+          const oldImageIds = new Set(
+            (existing?.images ?? [])
+              .map((img) => img.id)
+              .filter((id) => UUID_RE.test(id))
+          );
+          const keptImageIds = new Set<string>();
+
+          try {
+            for (let idx = 0; idx < input.images.length; idx++) {
+              const img = input.images[idx];
+              const imagePayload = {
+                product_id: productId,
+                url: img.url,
+                alt: img.alt || input.name.trim(),
+                is_primary: idx === 0,
+                sort_order: idx,
+              };
+              if (UUID_RE.test(img.id) && oldImageIds.has(img.id)) {
+                const { error: imgError } = await supabase
+                  .from("product_images")
+                  .update(imagePayload)
+                  .eq("id", img.id);
+                if (imgError) throw imgError;
+                keptImageIds.add(img.id);
+              } else {
+                const { error: imgError } = await supabase
+                  .from("product_images")
+                  .insert(imagePayload);
+                if (imgError) throw imgError;
+              }
+            }
+
+            const removedImageIds = Array.from(oldImageIds).filter(
+              (id) => !keptImageIds.has(id)
+            );
+            if (removedImageIds.length > 0) {
+              const { error: deleteImgError } = await supabase
+                .from("product_images")
+                .delete()
+                .in("id", removedImageIds);
+              if (deleteImgError) throw deleteImgError;
+            }
+          } catch (imageError) {
+            if (!canUpdate) {
+              await supabase.from("products").delete().eq("id", productId);
+            }
+            throw imageError;
+          }
+
+          const { data: finalRow, error: finalError } = await supabase
+            .from("products")
+            .select(PRODUCT_SELECT)
+            .eq("id", productId)
+            .single();
+          if (finalError) throw finalError;
+          if (!finalRow) throw new Error("Saved product could not be reloaded.");
+          const savedProduct = mapLiveProduct(finalRow as Record<string, unknown>);
+
+          let warning: string | null = null;
+          const { data: eventRow, error: eventError } = await supabase
+            .from("inventory_events")
+            .insert({
+              product_id: productId,
+              product_name: savedProduct.name,
+              product_ref: savedProduct.reference_id,
+              previous_status: existing?.stock_status ?? null,
+              new_status: savedProduct.stock_status,
+              previous_price_etb: existing?.price_etb ?? null,
+              new_price_etb: savedProduct.price_etb,
+              note: existing ? "Product details updated" : "New product created",
+              actor_name: "Authenticated Admin",
+            })
+            .select()
+            .single();
+          if (eventError) {
+            warning = `Product saved, but inventory log failed: ${eventError.message}`;
+          } else if (eventRow) {
+            setInventoryEvents((prev) => [eventRow as InventoryEvent, ...prev]);
+          }
+
+          setProducts((prev) => {
+            const exists = prev.some((p) => p.id === savedProduct.id);
+            return exists
+              ? prev.map((p) => (p.id === savedProduct.id ? savedProduct : p))
+              : [savedProduct, ...prev];
+          });
+          notify(
+            warning ?? (existing ? "Product updated" : "Product added to catalog"),
+            warning ? "warning" : "success"
+          );
+          return savedProduct;
+        } catch (err) {
+          const error = toError(err, "Could not save product to Supabase.");
+          notify(`Product save failed: ${error.message}`, "error");
+          throw error;
+        }
+      }
+
+      const id = existing?.id || `prod-${Date.now()}`;
       const nextProduct: Product = {
         ...input,
         id,
@@ -396,7 +654,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         previous_price_etb: existing?.price_etb ?? null,
         new_price_etb: nextProduct.price_etb,
         note: existing ? "Product details updated" : "New product created",
-        actor_name: isLiveBackend ? "Authenticated Admin" : "Admin (Demo Preview)",
+        actor_name: "Admin (Demo Preview)",
         created_at: now,
       };
       setInventoryEvents((prev) => [evt, ...prev]);
@@ -404,12 +662,59 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       notify(existing ? "Product updated" : "Product added to catalog", "success");
       return nextProduct;
     },
-    [products, isLiveBackend, notify]
+    [products, categories, brands, isLiveBackend, notify]
   );
 
   const deleteProduct = useCallback(
     async (productId: string) => {
       const target = products.find((p) => p.id === productId);
+
+      if (isLiveBackend) {
+        const supabase = createClient();
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          if (!UUID_RE.test(productId)) {
+            throw new Error("This product is not stored in Supabase.");
+          }
+          const { error } = await supabase.from("products").delete().eq("id", productId);
+          if (error) throw error;
+
+          let warning: string | null = null;
+          if (target) {
+            const { data: eventRow, error: eventError } = await supabase
+              .from("inventory_events")
+              .insert({
+                product_id: null,
+                product_name: target.name,
+                product_ref: target.reference_id,
+                previous_status: target.stock_status,
+                new_status: "out_of_stock",
+                previous_price_etb: target.price_etb,
+                new_price_etb: null,
+                note: "Product deleted from catalog",
+                actor_name: "Authenticated Admin",
+              })
+              .select()
+              .single();
+            if (eventError) {
+              warning = `Product deleted, but inventory log failed: ${eventError.message}`;
+            } else if (eventRow) {
+              setInventoryEvents((prev) => [eventRow as InventoryEvent, ...prev]);
+            }
+          }
+
+          setProducts((prev) => prev.filter((p) => p.id !== productId));
+          setWishlistIds((prev) => prev.filter((id) => id !== productId));
+          setCompareIds((prev) => prev.filter((id) => id !== productId));
+          notify(warning ?? "Product deleted", warning ? "warning" : "info");
+        } catch (err) {
+          const error = toError(err, "Could not delete product from Supabase.");
+          notify(`Product delete failed: ${error.message}`, "error");
+          throw error;
+        }
+        return;
+      }
+
       setProducts((prev) => prev.filter((p) => p.id !== productId));
       setWishlistIds((prev) => prev.filter((id) => id !== productId));
       setCompareIds((prev) => prev.filter((id) => id !== productId));
@@ -426,7 +731,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             previous_price_etb: target.price_etb,
             new_price_etb: null,
             note: "Product deleted from catalog",
-            actor_name: isLiveBackend ? "Authenticated Admin" : "Admin (Demo Preview)",
+            actor_name: "Admin (Demo Preview)",
             created_at: new Date().toISOString(),
           },
           ...prev,
@@ -443,18 +748,84 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const target = products.find((p) => p.id === productId);
       if (!target) return;
 
+      const nextQuantity =
+        typeof quantity === "number"
+          ? quantity
+          : newStatus === "sold" || newStatus === "out_of_stock"
+            ? 0
+            : Math.max(1, target.quantity);
+
+      if (isLiveBackend) {
+        const supabase = createClient();
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          if (!UUID_RE.test(productId)) {
+            throw new Error("This product is not stored in Supabase.");
+          }
+
+          const { data: updatedRow, error: updateError } = await supabase
+            .from("products")
+            .update({ stock_status: newStatus, quantity: nextQuantity })
+            .eq("id", productId)
+            .select("id, stock_status, quantity, updated_at")
+            .single();
+          if (updateError) throw updateError;
+          if (!updatedRow) throw new Error("Product update was not returned by Supabase.");
+
+          let warning: string | null = null;
+          const { data: eventRow, error: eventError } = await supabase
+            .from("inventory_events")
+            .insert({
+              product_id: productId,
+              product_name: target.name,
+              product_ref: target.reference_id,
+              previous_status: target.stock_status,
+              new_status: newStatus,
+              previous_price_etb: target.price_etb,
+              new_price_etb: target.price_etb,
+              note: note?.trim() || `Status changed to ${newStatus.replace("_", " ")}`,
+              actor_name: "Authenticated Admin",
+            })
+            .select()
+            .single();
+          if (eventError) {
+            warning = `Stock updated, but inventory log failed: ${eventError.message}`;
+          } else if (eventRow) {
+            setInventoryEvents((prev) => [eventRow as InventoryEvent, ...prev]);
+          }
+
+          setProducts((prev) =>
+            prev.map((p) =>
+              p.id === productId
+                ? {
+                    ...p,
+                    stock_status: newStatus,
+                    quantity: nextQuantity,
+                    updated_at:
+                      String((updatedRow as Record<string, unknown>).updated_at || "") || now,
+                  }
+                : p
+            )
+          );
+          notify(
+            warning ?? `Inventory status updated to ${newStatus.replace("_", " ")}`,
+            warning ? "warning" : "success"
+          );
+        } catch (err) {
+          const error = toError(err, "Could not update stock status in Supabase.");
+          notify(`Inventory update failed: ${error.message}`, "error");
+          throw error;
+        }
+        return;
+      }
+
       setProducts((prev) =>
         prev.map((p) =>
           p.id === productId
             ? {
                 ...p,
                 stock_status: newStatus,
-                quantity:
-                  typeof quantity === "number"
-                    ? quantity
-                    : newStatus === "sold" || newStatus === "out_of_stock"
-                      ? 0
-                      : Math.max(1, p.quantity),
+                quantity: nextQuantity,
                 updated_at: now,
               }
             : p
@@ -472,7 +843,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           previous_price_etb: target.price_etb,
           new_price_etb: target.price_etb,
           note: note?.trim() || `Status changed to ${newStatus.replace("_", " ")}`,
-          actor_name: isLiveBackend ? "Authenticated Admin" : "Admin (Demo Preview)",
+          actor_name: "Admin (Demo Preview)",
           created_at: now,
         },
         ...prev,
@@ -484,6 +855,55 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const upsertPromotion = useCallback(
     async (input: Omit<Promotion, "id"> & { id?: string }) => {
+      if (isLiveBackend) {
+        const supabase = createClient();
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          const canUpdate = Boolean(input.id);
+          if (canUpdate && !UUID_RE.test(input.id!)) {
+            throw new Error("This promotion is not stored in Supabase.");
+          }
+
+          const payload = {
+            title: input.title,
+            subtitle: input.subtitle,
+            badge_text: input.badge_text,
+            cta_label: input.cta_label,
+            cta_href: input.cta_href,
+            placement: input.placement,
+            discount_note: input.discount_note,
+            is_active: input.is_active,
+            is_demo: input.is_demo,
+            starts_at: input.starts_at,
+            ends_at: input.ends_at,
+            sort_order: input.sort_order,
+          };
+
+          const res = canUpdate
+            ? await supabase
+                .from("promotions")
+                .update(payload)
+                .eq("id", input.id!)
+                .select("*")
+                .single()
+            : await supabase.from("promotions").insert(payload).select("*").single();
+          if (res.error) throw res.error;
+          if (!res.data) throw new Error("Promotion was not returned by Supabase.");
+          const saved = res.data as Promotion;
+
+          setPromotions((prev) => {
+            const exists = prev.some((p) => p.id === saved.id);
+            return exists ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev];
+          });
+          notify("Promotion saved", "success");
+        } catch (err) {
+          const error = toError(err, "Could not save promotion to Supabase.");
+          notify(`Promotion save failed: ${error.message}`, "error");
+          throw error;
+        }
+        return;
+      }
+
       const id = input.id || `promo-${Date.now()}`;
       setPromotions((prev) => {
         const exists = prev.some((p) => p.id === id);
@@ -492,19 +912,68 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       });
       notify("Promotion saved", "success");
     },
-    [notify]
+    [isLiveBackend, notify]
   );
 
   const deletePromotion = useCallback(
     async (promoId: string) => {
+      if (isLiveBackend) {
+        const supabase = createClient();
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          if (!UUID_RE.test(promoId)) {
+            throw new Error("This promotion is not stored in Supabase.");
+          }
+          const { error } = await supabase.from("promotions").delete().eq("id", promoId);
+          if (error) throw error;
+          setPromotions((prev) => prev.filter((p) => p.id !== promoId));
+          notify("Promotion removed", "info");
+        } catch (err) {
+          const error = toError(err, "Could not delete promotion from Supabase.");
+          notify(`Promotion delete failed: ${error.message}`, "error");
+          throw error;
+        }
+        return;
+      }
+
       setPromotions((prev) => prev.filter((p) => p.id !== promoId));
       notify("Promotion removed", "info");
     },
-    [notify]
+    [isLiveBackend, notify]
   );
 
   const updateInquiryStatus = useCallback(
     async (inquiryId: string, status: InquiryStatus, staffNotes?: string) => {
+      if (isLiveBackend) {
+        const supabase = createClient();
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          if (!UUID_RE.test(inquiryId)) {
+            throw new Error("This inquiry is not stored in Supabase.");
+          }
+          const payload: { status: InquiryStatus; staff_notes?: string | null } = { status };
+          if (staffNotes !== undefined) payload.staff_notes = staffNotes;
+
+          const { data, error } = await supabase
+            .from("inquiries")
+            .update(payload)
+            .eq("id", inquiryId)
+            .select("*")
+            .single();
+          if (error) throw error;
+          if (!data) throw new Error("Inquiry update was not returned by Supabase.");
+          const saved = data as Inquiry;
+
+          setInquiries((prev) => prev.map((i) => (i.id === inquiryId ? saved : i)));
+          notify("Inquiry updated", "success");
+        } catch (err) {
+          const error = toError(err, "Could not update inquiry in Supabase.");
+          notify(`Inquiry update failed: ${error.message}`, "error");
+          throw error;
+        }
+        return;
+      }
+
       setInquiries((prev) =>
         prev.map((i) =>
           i.id === inquiryId
@@ -518,19 +987,64 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       );
       notify("Inquiry updated", "success");
     },
-    [notify]
+    [isLiveBackend, notify]
   );
 
   const deleteInquiry = useCallback(
     async (inquiryId: string) => {
+      if (isLiveBackend) {
+        const supabase = createClient();
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          if (!UUID_RE.test(inquiryId)) {
+            throw new Error("This inquiry is not stored in Supabase.");
+          }
+          const { error } = await supabase.from("inquiries").delete().eq("id", inquiryId);
+          if (error) throw error;
+          setInquiries((prev) => prev.filter((i) => i.id !== inquiryId));
+          notify("Inquiry removed", "info");
+        } catch (err) {
+          const error = toError(err, "Could not delete inquiry from Supabase.");
+          notify(`Inquiry delete failed: ${error.message}`, "error");
+          throw error;
+        }
+        return;
+      }
+
       setInquiries((prev) => prev.filter((i) => i.id !== inquiryId));
       notify("Inquiry removed", "info");
     },
-    [notify]
+    [isLiveBackend, notify]
   );
 
   const updateSettings = useCallback(
     async (next: Partial<BusinessSettings>) => {
+      if (isLiveBackend) {
+        const supabase = createClient();
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          const payload = { ...next };
+          delete payload.id;
+          delete payload.updated_at;
+
+          const { data, error } = await supabase
+            .from("business_settings")
+            .update(payload)
+            .eq("id", "default")
+            .select("*")
+            .single();
+          if (error) throw error;
+          if (!data) throw new Error("Business settings were not returned by Supabase.");
+          setSettings(data as BusinessSettings);
+          notify("Business settings saved", "success");
+        } catch (err) {
+          const error = toError(err, "Could not save business settings to Supabase.");
+          notify(`Settings save failed: ${error.message}`, "error");
+          throw error;
+        }
+        return;
+      }
+
       setSettings((prev) => ({
         ...prev,
         ...next,
@@ -538,7 +1052,167 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }));
       notify("Business settings saved", "success");
     },
-    [notify]
+    [isLiveBackend, notify]
+  );
+
+  const upsertCategory = useCallback(
+    async (input: Omit<Category, "id"> & { id?: string }): Promise<Category> => {
+      if (isLiveBackend) {
+        const supabase = createClient();
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          const canUpdate = Boolean(input.id);
+          if (canUpdate && !UUID_RE.test(input.id!)) {
+            throw new Error("This category is not stored in Supabase.");
+          }
+          const payload = {
+            slug: input.slug,
+            name: input.name,
+            short_name: input.short_name,
+            description: input.description,
+            product_type: input.product_type,
+            image_url: input.image_url,
+            sort_order: input.sort_order,
+            is_active: input.is_active,
+          };
+          const res = canUpdate
+            ? await supabase
+                .from("categories")
+                .update(payload)
+                .eq("id", input.id!)
+                .select("*")
+                .single()
+            : await supabase.from("categories").insert(payload).select("*").single();
+          if (res.error) throw res.error;
+          if (!res.data) throw new Error("Category was not returned by Supabase.");
+          const saved = res.data as Category;
+          setCategories((prev) => {
+            const exists = prev.some((c) => c.id === saved.id);
+            return exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [...prev, saved];
+          });
+          notify("Category saved", "success");
+          return saved;
+        } catch (err) {
+          const error = toError(err, "Could not save category to Supabase.");
+          notify(`Category save failed: ${error.message}`, "error");
+          throw error;
+        }
+      }
+
+      const id = input.id || `cat-${Date.now()}`;
+      const saved: Category = { ...input, id };
+      setCategories((prev) => {
+        const exists = prev.some((c) => c.id === id);
+        return exists ? prev.map((c) => (c.id === id ? saved : c)) : [saved, ...prev];
+      });
+      notify("Category saved", "success");
+      return saved;
+    },
+    [isLiveBackend, notify]
+  );
+
+  const deleteCategory = useCallback(
+    async (categoryId: string) => {
+      if (isLiveBackend) {
+        const supabase = createClient();
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          if (!UUID_RE.test(categoryId)) {
+            throw new Error("This category is not stored in Supabase.");
+          }
+          const { error } = await supabase.from("categories").delete().eq("id", categoryId);
+          if (error) throw error;
+          setCategories((prev) => prev.filter((c) => c.id !== categoryId));
+          notify("Category removed", "info");
+        } catch (err) {
+          const error = toError(err, "Could not delete category from Supabase.");
+          notify(`Category delete failed: ${error.message}`, "error");
+          throw error;
+        }
+        return;
+      }
+      setCategories((prev) => prev.filter((c) => c.id !== categoryId));
+      notify("Category removed", "info");
+    },
+    [isLiveBackend, notify]
+  );
+
+  const upsertBrand = useCallback(
+    async (input: Omit<Brand, "id"> & { id?: string }): Promise<Brand> => {
+      if (isLiveBackend) {
+        const supabase = createClient();
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          const canUpdate = Boolean(input.id);
+          if (canUpdate && !UUID_RE.test(input.id!)) {
+            throw new Error("This brand is not stored in Supabase.");
+          }
+          const payload = {
+            slug: input.slug,
+            name: input.name,
+            country: input.country ?? null,
+            sort_order: input.sort_order,
+          };
+          const res = canUpdate
+            ? await supabase
+                .from("brands")
+                .update(payload)
+                .eq("id", input.id!)
+                .select("*")
+                .single()
+            : await supabase.from("brands").insert(payload).select("*").single();
+          if (res.error) throw res.error;
+          if (!res.data) throw new Error("Brand was not returned by Supabase.");
+          const saved = res.data as Brand;
+          setBrands((prev) => {
+            const exists = prev.some((b) => b.id === saved.id);
+            return exists ? prev.map((b) => (b.id === saved.id ? saved : b)) : [...prev, saved];
+          });
+          notify("Brand saved", "success");
+          return saved;
+        } catch (err) {
+          const error = toError(err, "Could not save brand to Supabase.");
+          notify(`Brand save failed: ${error.message}`, "error");
+          throw error;
+        }
+      }
+
+      const id = input.id || `br-${Date.now()}`;
+      const saved: Brand = { ...input, id };
+      setBrands((prev) => {
+        const exists = prev.some((b) => b.id === id);
+        return exists ? prev.map((b) => (b.id === id ? saved : b)) : [...prev, saved];
+      });
+      notify("Brand saved", "success");
+      return saved;
+    },
+    [isLiveBackend, notify]
+  );
+
+  const deleteBrand = useCallback(
+    async (brandId: string) => {
+      if (isLiveBackend) {
+        const supabase = createClient();
+        try {
+          if (!supabase) throw new Error("Supabase client unavailable.");
+          if (!UUID_RE.test(brandId)) {
+            throw new Error("This brand is not stored in Supabase.");
+          }
+          const { error } = await supabase.from("brands").delete().eq("id", brandId);
+          if (error) throw error;
+          setBrands((prev) => prev.filter((b) => b.id !== brandId));
+          notify("Brand removed", "info");
+        } catch (err) {
+          const error = toError(err, "Could not delete brand from Supabase.");
+          notify(`Brand delete failed: ${error.message}`, "error");
+          throw error;
+        }
+        return;
+      }
+      setBrands((prev) => prev.filter((b) => b.id !== brandId));
+      notify("Brand removed", "info");
+    },
+    [isLiveBackend, notify]
   );
 
   const resetDemoData = useCallback(() => {
@@ -585,6 +1259,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       updateInquiryStatus,
       deleteInquiry,
       updateSettings,
+      upsertCategory,
+      deleteCategory,
+      upsertBrand,
+      deleteBrand,
+      refreshAdminData,
       resetDemoData,
       notify,
       dismissToast,
@@ -618,6 +1297,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       updateInquiryStatus,
       deleteInquiry,
       updateSettings,
+      upsertCategory,
+      deleteCategory,
+      upsertBrand,
+      deleteBrand,
+      refreshAdminData,
       resetDemoData,
       notify,
       dismissToast,

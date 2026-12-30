@@ -46,22 +46,26 @@ export default function AdminPromotionsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    await upsertPromotion({
-      id: editing?.id,
-      title,
-      subtitle,
-      badge_text: badgeText.trim() || null,
-      cta_label: ctaLabel,
-      cta_href: ctaHref,
-      placement,
-      discount_note: null,
-      is_active: isActive,
-      is_demo: false,
-      starts_at: null,
-      ends_at: null,
-      sort_order: editing?.sort_order ?? promotions.length + 1,
-    });
-    setModalOpen(false);
+    try {
+      await upsertPromotion({
+        id: editing?.id,
+        title,
+        subtitle,
+        badge_text: badgeText.trim() || null,
+        cta_label: ctaLabel,
+        cta_href: ctaHref,
+        placement,
+        discount_note: null,
+        is_active: isActive,
+        is_demo: false,
+        starts_at: null,
+        ends_at: null,
+        sort_order: editing?.sort_order ?? promotions.length + 1,
+      });
+      setModalOpen(false);
+    } catch {
+      // Error toast is surfaced by the store provider.
+    }
   };
 
   return (
@@ -120,7 +124,13 @@ export default function AdminPromotionsPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => deletePromotion(promo.id)}
+                  onClick={async () => {
+                    try {
+                      await deletePromotion(promo.id);
+                    } catch {
+                      // Error toast is surfaced by the store provider.
+                    }
+                  }}
                   aria-label="Delete promotion"
                   className="rounded-lg border border-rose-200 p-1.5 text-rose-600 hover:bg-rose-50"
                 >
