@@ -1,7 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#06080E"/>
-  <rect x="6" y="6" width="52" height="52" rx="12" stroke="rgba(255,255,255,0.12)" stroke-width="1.5"/>
-  <path d="M32 16L46 24V40L32 48L18 40V24L32 16Z" stroke="#38BDF8" stroke-width="2.5" stroke-linejoin="round"/>
-  <path d="M32 16V32M32 32L46 24M32 32L18 24" stroke="#FFFFFF" stroke-width="2" stroke-opacity="0.7" stroke-linejoin="round"/>
-  <path d="M38 38L45 45" stroke="#38BDF8" stroke-width="2.8" stroke-linecap="round"/>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900" role="img" aria-labelledby="title desc">
+  <title id="title">Qubee Electronics logo — reconstructed vector</title>
+  <desc id="desc">A blue outer circular Q mark surrounding an orange circular arrow, above the words QUBEE ELECTRONICS.</desc>
+
+  <!-- Transparent background. Colors and geometry are reconstructed from the supplied low-resolution photograph. -->
+  <g transform="translate(0,0)">
+    <!-- Outer blue Q-shaped ring -->
+    <path d="
+      M 600 65
+      C 780 65 925 210 925 390
+      C 925 480 890 558 830 618
+      L 912 700
+      L 820 700
+      L 760 640
+      C 713 661 660 678 600 678
+      C 420 678 275 533 275 353
+      C 275 310 283 270 298 232
+      L 357 285
+      C 350 307 345 330 345 353
+      C 345 494 459 608 600 608
+      C 741 608 855 494 855 353
+      C 855 212 741 98 600 98
+      C 515 98 440 139 395 203
+      L 342 155
+      C 402 99 496 65 600 65 Z"
+      fill="#123FC4"/>
+
+    <!-- Orange inner circular arrow -->
+    <path d="
+      M 592 165
+      C 690 165 770 245 770 343
+      C 770 403 741 458 695 491
+      L 729 528
+      L 625 518
+      L 635 414
+      L 670 452
+      C 704 426 724 387 724 343
+      C 724 270 665 211 592 211
+      C 547 211 507 233 483 268
+      L 444 235
+      C 478 191 531 165 592 165 Z"
+      fill="#E66A18"/>
+
+    <!-- Lower/left continuation of orange circular arrow -->
+    <path d="
+      M 445 248
+      C 421 276 408 311 408 349
+      C 408 450 490 532 592 532
+      C 630 532 666 520 695 499
+      L 729 532
+      C 690 562 643 578 592 578
+      C 465 578 362 476 362 349
+      C 362 294 382 244 418 205 Z"
+      fill="#E66A18"/>
+  </g>
+
+  <!-- Wordmark -->
+  <g font-family="Georgia, 'Times New Roman', serif" font-weight="bold" font-size="91" letter-spacing="-2">
+    <text x="150" y="820" fill="#E66A18">QUBEE</text>
+    <text x="455" y="820" fill="#123FC4">ELECTRONICS</text>
+  </g>
 </svg>
