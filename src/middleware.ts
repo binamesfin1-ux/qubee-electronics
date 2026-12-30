@@ -14,6 +14,9 @@ export async function middleware(request: NextRequest) {
   const response = NextResponse.next({ request });
   const isAdminRoute = request.nextUrl.pathname.startsWith("/admin");
   const isLoginRoute = request.nextUrl.pathname === "/admin/login";
+  const isResetRoute = request.nextUrl.pathname === "/admin/reset-password";
+  const isEmailConfirmRoute = request.nextUrl.pathname === "/admin/email-confirmed";
+  const isPublicAdminRoute = isLoginRoute || isResetRoute || isEmailConfirmRoute;
 
   if (!isAdminRoute) {
     return response;
@@ -24,7 +27,7 @@ export async function middleware(request: NextRequest) {
     const token = request.cookies.get(DEMO_SESSION_COOKIE)?.value;
     const session = await verifyDemoSessionToken(token);
 
-    if (!isLoginRoute && !session) {
+    if (!isPublicAdminRoute && !session) {
       const loginUrl = request.nextUrl.clone();
       loginUrl.pathname = "/admin/login";
       loginUrl.searchParams.set("next", request.nextUrl.pathname);
@@ -72,7 +75,7 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (!isLoginRoute && !user) {
+  if (!isPublicAdminRoute && !user) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/admin/login";
     loginUrl.searchParams.set("next", request.nextUrl.pathname);

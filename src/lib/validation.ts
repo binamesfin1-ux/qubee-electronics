@@ -1,5 +1,17 @@
 import { z } from "zod";
 
+export const adminEmailSchema = z
+  .string()
+  .trim()
+  .min(1, "Email address is required")
+  .max(254, "Email address is too long")
+  .email("Enter a valid email address");
+
+export const adminPasswordSchema = z
+  .string()
+  .min(8, "Password must be at least 8 characters")
+  .max(72, "Password must be 72 characters or fewer");
+
 export const productConditionSchema = z.enum([
   "brand_new",
   "dubai_used",

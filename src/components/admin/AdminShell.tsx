@@ -11,6 +11,7 @@ import {
   Megaphone,
   MessageSquareText,
   Settings,
+  KeyRound,
   Menu,
   X,
   ArrowUpRight,
@@ -30,6 +31,7 @@ const NAV_ITEMS = [
   { href: "/admin/promotions", label: "Promotions", icon: Megaphone },
   { href: "/admin/inquiries", label: "Inquiries", icon: MessageSquareText },
   { href: "/admin/settings", label: "Business Settings", icon: Settings },
+  { href: "/admin/account", label: "Login & Security", icon: KeyRound },
 ];
 
 export function AdminShell({
