@@ -12,6 +12,7 @@ import type {
 import { Modal } from "@/components/ui/Modal";
 import { useStore } from "@/components/providers/StoreProvider";
 import { SPEC_FIELDS_BY_TYPE } from "@/lib/format";
+import { compressImage } from "@/lib/image";
 import { productSchema } from "@/lib/validation";
 
 interface ProductFormModalProps {
@@ -54,6 +55,7 @@ export function ProductFormModal({
   const [inspectionVerified, setInspectionVerified] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [processingImages, setProcessingImages] = useState(false);
 
   const selectedCategory =
     categories.find((c) => c.slug === categorySlug) || categories[0];
@@ -129,31 +131,42 @@ export function ProductFormModal({
     }
   }, [open, editingProduct]);
 
-  const handleImageFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    files.forEach((file) => {
-      if (file.size > 5 * 1024 * 1024) {
-        setError("Each image must be under 5MB.");
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === "string") {
-          setImages((prev) => [
-            ...prev,
-            {
-              id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              product_id: editingProduct?.id || "pending",
-              url: reader.result as string,
-              alt: name || file.name,
-              is_primary: prev.length === 0,
-              sort_order: prev.length,
-            },
-          ]);
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    setError(null);
+    if (files.some((file) => file.size > 5 * 1024 * 1024)) {
+      setError("Each image must be under 5MB.");
+      return;
+    }
+
+    setProcessingImages(true);
+    try {
+      const compressed = await Promise.all(
+        files.map(async (file) => ({ file, result: await compressImage(file) }))
+      );
+      setImages((prev) => {
+        const next = [...prev];
+        for (const { file, result } of compressed) {
+          const index = next.length;
+          next.push({
+            id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            product_id: editingProduct?.id || "pending",
+            url: result.dataUrl,
+            alt: name || file.name,
+            is_primary: index === 0,
+            sort_order: index,
+          });
         }
-      };
-      reader.readAsDataURL(file);
-    });
+        return next;
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not process one or more images.");
+    } finally {
+      setProcessingImages(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -476,18 +489,26 @@ export function ProductFormModal({
             <label className="text-xs font-semibold text-slate-700">
               Product Images
             </label>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">
+            <label
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 ${
+                processingImages ? "cursor-wait opacity-60" : ""
+              }`}
+            >
               <Upload className="h-3.5 w-3.5" />
-              Upload Images
+              {processingImages ? "Compressing..." : "Upload Images"}
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 multiple
+                disabled={processingImages}
                 onChange={handleImageFiles}
                 className="hidden"
               />
             </label>
           </div>
+          <p className="mb-2 text-[11px] text-slate-400">
+            Images are automatically resized and compressed to ~300 KB or less.
+          </p>
           <div className="flex flex-wrap gap-3">
             {images.map((img, idx) => (
               <div key={img.id} className="group relative h-20 w-24 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
